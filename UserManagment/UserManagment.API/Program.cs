@@ -1,47 +1,84 @@
 using System.Net.Sockets;
-using Microsoft.EntityFrameworkCore;
-using UserManagement.Data;
-using UserManagment.API.Services;
+using System.Security.Claims;
 using System.Text;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
-using Microsoft.IdentityModel.Tokens;
-using System.Security.Claims;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.OpenApi;
-using Mysqlx.Datatypes;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.IdentityModel.Tokens;
+using Microsoft.OpenApi;
 using Scalar.AspNetCore;
+using UserManagement.Data;
+using UserManagment.API.Services;
 
 var builder = WebApplication.CreateBuilder(args);
 
-builder.Services.AddControllers(); // Регистрация контроллеров
+builder.Services.AddControllers();
 
-builder.Services.AddOpenApi();
+// Настройка OpenAPI с поддержкой JWT Bearer для Scalar (.NET 10)
+builder.Services.AddOpenApi(options =>
+{
+    options.AddDocumentTransformer((document, context, cancellationToken) =>
+    {
+        document.Components ??= new OpenApiComponents();
+        document.Components.SecuritySchemes ??= new Dictionary<string, IOpenApiSecurityScheme>();
+        document.Components.SecuritySchemes["Bearer"] = new OpenApiSecurityScheme
+        {
+            Type = SecuritySchemeType.Http,
+            Scheme = "bearer",
+            In = ParameterLocation.Header,
+            BearerFormat = "JWT",
+            Description = "Вставьте JWT токен (без слова Bearer)"
+        };
+        return Task.CompletedTask;
+    });
 
-builder.Services.AddScoped<IUserService, UserService>(); // Регистрация сервисов
+    options.AddOperationTransformer((operation, context, cancellationToken) =>
+    {
+        var metadata = context.Description.ActionDescriptor.EndpointMetadata;
+        var hasAuthorize = metadata.OfType<IAuthorizeData>().Any();
+        var hasAllowAnonymous = metadata.OfType<IAllowAnonymous>().Any();
 
-//1. Настройка jwt токеннов авторизации
+        if (hasAuthorize && !hasAllowAnonymous)
+        {
+            operation.Security ??= new List<OpenApiSecurityRequirement>();
+            operation.Security.Add(new OpenApiSecurityRequirement
+            {
+                [new OpenApiSecuritySchemeReference("Bearer", context.Document)] = []
+            });
+        }
+
+        return Task.CompletedTask;
+    });
+});
+
+builder.Services.AddScoped<IUserService, UserService>();
+
+// 1. Настройка JWT токенов авторизации
 var jwtKey = builder.Configuration["Jwt:Key"] ?? "SuperSecretKeyForUserManagementCourseProject2026!";
 var jwtIssuer = builder.Configuration["Jwt:Issuer"] ?? "UserManagementAPI";
 var jwtAudience = builder.Configuration["Jwt:Audience"] ?? "UserManagementClient";
 
-builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(options =>
-{
-    options.TokenValidationParameters = new TokenValidationParameters
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(options =>
     {
-        ValidateIssuer = true,
-        ValidateAudience = true,
-        ValidateLifetime = true,
-        ValidateIssuerSigningKey = true,
-        ValidIssuer = jwtIssuer,
-        ValidAudience = jwtAudience,
-        IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey)),
-        ClockSkew = TimeSpan.Zero,
-        RoleClaimType = ClaimTypes.Role
-    };
-});
+        options.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidateIssuer = true,
+            ValidateAudience = true,
+            ValidateLifetime = true,
+            ValidateIssuerSigningKey = true,
+            ValidIssuer = jwtIssuer,
+            ValidAudience = jwtAudience,
+            IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey)),
+            ClockSkew = TimeSpan.Zero,
+            RoleClaimType = ClaimTypes.Role
+        };
+    });
 
 builder.Services.AddAuthorization();
 
-//2. Проверяем доступность локального MySQL
+// 2. Проверяем доступность локального MySQL
 bool isMySqlRunning = IsPortOpen("localhost", 3306);
 var mySqlConnectionString = builder.Configuration.GetConnectionString("DefaultConnection");
 
@@ -56,11 +93,9 @@ else
         options.UseSqlite("Data Source=usermanagement_db.sqlite"));
 }
 
-
-
 var app = builder.Build();
 
-//3. Инициализация и автоматический перенос из SQLite в MySQL
+// 3. Инициализация и автоматический перенос из SQLite в MySQL
 using (var scope = app.Services.CreateScope())
 {
     var services = scope.ServiceProvider;
@@ -71,13 +106,11 @@ using (var scope = app.Services.CreateScope())
         var context = services.GetRequiredService<AppDbContext>();
         context.Database.EnsureCreated();
 
-        // Если мы дома (MySQL активен) и существует локальный файл SQLite
         string sqlitePath = "usermanagement_db.sqlite";
         if (isMySqlRunning && File.Exists(sqlitePath))
         {
             logger.LogInformation("[СИНХРОНИЗАЦИЯ] Обнаружен файл SQLite. Проверяем перенос данных в MySQL...");
 
-            // Создаем временный контекст для чтения из SQLite файла
             var sqliteOptions = new DbContextOptionsBuilder<AppDbContext>()
                 .UseSqlite($"Data Source={sqlitePath}")
                 .Options;
@@ -85,8 +118,6 @@ using (var scope = app.Services.CreateScope())
             using (var sqliteContext = new AppDbContext(sqliteOptions))
             {
                 var sqliteUsers = sqliteContext.Users.AsNoTracking().ToList();
-
-                // Получаем ID пользователей, которые уже есть в MySQL
                 var existingMySqlIds = context.Users.Select(u => u.Id).ToHashSet();
 
                 var newUsers = sqliteUsers
@@ -95,12 +126,9 @@ using (var scope = app.Services.CreateScope())
 
                 if (newUsers.Any())
                 {
-                    // Для явной вставки конкретных ID из SQLite
                     using var transaction = context.Database.BeginTransaction();
-
                     context.Users.AddRange(newUsers);
                     context.SaveChanges();
-
                     transaction.Commit();
                     logger.LogInformation($"[СИНХРОНИЗАЦИЯ] Успешно перенесено {newUsers.Count} новых пользователей из SQLite в MySQL!");
                 }
@@ -116,13 +144,19 @@ using (var scope = app.Services.CreateScope())
         logger.LogError($"Ошибка при инициализации/миграции БД: {ex.Message}");
     }
 }
-//4. Запус всего и вся
+
+// 4. Запуск пайплайна
 app.UseHttpsRedirection();
 app.UseAuthentication();
 app.UseAuthorization();
+
 app.MapControllers();
 app.MapOpenApi();
-app.MapScalarApiReference();
+app.MapScalarApiReference(options =>
+{
+    options.WithPreferredScheme("Bearer");
+});
+
 app.Run();
 
 static bool IsPortOpen(string host, int port)
