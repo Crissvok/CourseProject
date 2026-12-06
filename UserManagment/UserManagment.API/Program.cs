@@ -79,7 +79,7 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
 builder.Services.AddAuthorization();
 
 // 2. Проверяем доступность локального MySQL
-bool isMySqlRunning = IsPortOpen("localhost", 3306);
+bool isMySqlRunning = false;
 var mySqlConnectionString = builder.Configuration.GetConnectionString("DefaultConnection");
 
 if (isMySqlRunning)
@@ -147,6 +147,8 @@ using (var scope = app.Services.CreateScope())
 
 // 4. Запуск пайплайна
 app.UseHttpsRedirection();
+app.UseDefaultFiles();
+app.UseStaticFiles();
 app.UseAuthentication();
 app.UseAuthorization();
 

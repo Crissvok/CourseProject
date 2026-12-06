@@ -23,18 +23,44 @@ namespace UserManagment.API.Services
             if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(password))
                 return (null, null, "Укажите имя пользователя и пароль.");
 
-            var user = await _context.Users
-                .FirstOrDefaultAsync(u => u.Name == username && u.Password == password);
+            var user = await _context.Users.FirstOrDefaultAsync(u => u.Name == username);
 
             if (user == null)
                 return (null, null, "Неверное имя пользователя или пароль.");
 
             if (!user.IsActive)
+            {
+                await _context.UserSessions.AddAsync(new UserSession { UserId = user.Id, IsSuccess = false });
+                await _context.SaveChangesAsync();
                 return (null, null, "Учетная запись заблокирована.");
+            }
+
+            if (user.Password != password)
+            {
+                user.FailedLoginAttempts++;
+                await _context.UserSessions.AddAsync(new UserSession { UserId = user.Id, IsSuccess = false });
+
+                if (user.FailedLoginAttempts >= 3)
+                {
+                    user.IsActive = false;
+                    await _context.SaveChangesAsync();
+                    await LogActionAsync(user.Id, "AutoBlocked", $"Учетная запись '{user.Name}' автоматически заблокирована после 3 неудачных попыток входа");
+                    return (null, null, "Учетная запись заблокирована из-за превышения лимита попыток входа.");
+                }
+
+                await _context.SaveChangesAsync();
+                return (null, null, $"Неверный пароль. Осталось попыток: {3 - user.FailedLoginAttempts}.");
+            }
+
+            // Успешный вход: сбрасываем счетчик ошибок и фиксируем сессию
+            user.FailedLoginAttempts = 0;
+            await _context.UserSessions.AddAsync(new UserSession { UserId = user.Id, IsSuccess = true });
+            await _context.SaveChangesAsync();
 
             var token = GenerateJwtToken(user);
             return (token, user, null);
         }
+
 
         public async Task<IEnumerable<User>> GetAllAsync(string? search = null, bool? isActive = null, string? role = null)
         {
@@ -135,6 +161,11 @@ namespace UserManagment.API.Services
                 return (false, $"Пользователь с ID {id} не найден.");
 
             user.IsActive = isActive;
+            if (isActive)
+            {
+                user.FailedLoginAttempts = 0; // Сброс счётчика ошибок при разблокировке
+            }
+
             await _context.SaveChangesAsync();
             var statusText = isActive ? "разблокирован" : "заблокирован";
             await LogActionAsync(user.Id, isActive ? "UserUnblocked" : "UserBlocked", $"Пользователь {statusText}");

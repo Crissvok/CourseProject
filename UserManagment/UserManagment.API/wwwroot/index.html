@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>МБОУ СОШ № 32 — Управление пользователями</title>
+    <style>
+        body {
+            font-family: Segoe UI, sans-serif;
+            margin: 0;
+            background: #f4f6f9;
+            color: #333;
+        }
+
+        header {
+            background: #1e3a8a;
+            color: white;
+            padding: 15px 30px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        nav button {
+            background: transparent;
+            border: 1px solid rgba(255,255,255,0.4);
+            color: white;
+            padding: 8px 15px;
+            margin-left: 8px;
+            cursor: pointer;
+            border-radius: 4px;
+        }
+
+            nav button.active, nav button:hover {
+                background: #2563eb;
+                border-color: white;
+            }
+
+        .container {
+            max-width: 1000px;
+            margin: 25px auto;
+            background: white;
+            padding: 25px;
+            border-radius: 8px;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.1);
+        }
+
+        .section {
+            display: none;
+        }
+
+            .section.active {
+                display: block;
+            }
+
+        input, select, button.action {
+            padding: 8px 12px;
+            margin: 5px 5px 5px 0;
+            border: 1px solid #ccc;
+            border-radius: 4px;
+        }
+
+        button.action {
+            background: #2563eb;
+            color: white;
+            border: none;
+            cursor: pointer;
+        }
+
+        button.danger {
+            background: #dc2626;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 15px;
+        }
+
+        th, td {
+            border: 1px solid #ddd;
+            padding: 10px;
+            text-align: left;
+        }
+
+        th {
+            background: #f1f5f9;
+        }
+
+        .badge-ok {
+            color: green;
+            font-weight: bold;
+        }
+
+        .badge-ban {
+            color: red;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+
+    <header>
+        <div><strong>МБОУ СОШ № 32</strong> | Модуль управления учётными записями</div>
+        <nav>
+            <button onclick="showTab('auth')" id="btn-auth" class="active">1. Авторизация</button>
+            <button onclick="showTab('users')" id="btn-users">2. Пользователи</button>
+            <button onclick="showTab('depts')" id="btn-depts">3. Подразделения и аудит</button>
+            <button onclick="showTab('reports')" id="btn-reports">4. Аналитика и отчёты</button>
+        </nav>
+    </header>
+
+    <div class="container">
+        <!-- РАЗДЕЛ 1: АВТОРИЗАЦИЯ -->
+        <div id="tab-auth" class="section active">
+            <h2>Вход в систему</h2>
+            <p id="auth-status">Статус: <b>Не авторизован</b></p>
+            <input type="text" id="login-name" placeholder="Логин (например, admin)" value="admin">
+            <input type="password" id="login-pass" placeholder="Пароль" value="admin_password_123">
+            <button class="action" onclick="login()">Войти</button>
+            <button class="action danger" onclick="logout()">Выйти</button>
+        </div>
+
+        <!-- РАЗДЕЛ 2: ПОЛЬЗОВАТЕЛИ -->
+        <div id="tab-users" class="section">
+            <h2>Управление пользователями</h2>
+            <div>
+                <input type="text" id="search-input" placeholder="Поиск по логину или email...">
+                <select id="filter-role">
+                    <option value="">Все роли</option>
+                    <option value="Admin">Admin</option>
+                    <option value="User">User</option>
+                </select>
+                <button class="action" onclick="loadUsers()">Найти / Обновить</button>
+            </div>
+            <hr>
+            <h4>Добавить пользователя</h4>
+            <input type="text" id="new-name" placeholder="Логин">
+            <input type="email" id="new-email" placeholder="Email">
+            <input type="password" id="new-pass" placeholder="Пароль">
+            <select id="new-role">
+                <option value="User">User</option>
+                <option value="Admin">Admin</option>
+            </select>
+            <button class="action" onclick="createUser()">Создать</button>
+
+            <table>
+                <thead>
+                    <tr><th>ID</th><th>Логин</th><th>Email</th><th>Роль</th><th>Статус</th><th>Действия</th></tr>
+                </thead>
+                <tbody id="users-table"></tbody>
+            </table>
+        </div>
+
+        <!-- РАЗДЕЛ 3: ПОДРАЗДЕЛЕНИЯ И АУДИТ -->
+        <div id="tab-depts" class="section">
+            <h2>Журнал аудита безопасности</h2>
+            <button class="action" onclick="loadAudit()">Обновить журнал</button>
+            <table>
+                <thead>
+                    <tr><th>Время (UTC)</th><th>ID Пользователя</th><th>Событие</th><th>Детали</th></tr>
+                </thead>
+                <tbody id="audit-table"></tbody>
+            </table>
+        </div>
+
+        <!-- РАЗДЕЛ 4: АНАЛИТИКА И ОТЧЁТЫ -->
+        <div id="tab-reports" class="section">
+            <h2>Аналитические показатели и отчёты</h2>
+            <button class="action" onclick="loadReports()">Сформировать отчёт</button>
+            <div id="report-summary" style="margin-top: 15px; font-size: 16px;"></div>
+        </div>
+    </div>
+
+    <script>
+    let token = localStorage.getItem('jwt') || '';
+    updateAuthStatus();
+
+    function showTab(tabId) {
+        document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
+        document.querySelectorAll('nav button').forEach(b => b.classList.remove('active'));
+        document.getElementById('tab-' + tabId).classList.add('active');
+        document.getElementById('btn-' + tabId).classList.add('active');
+        if (tabId === 'users') loadUsers();
+        if (tabId === 'depts') loadAudit();
+        if (tabId === 'reports') loadReports();
+    }
+
+    function updateAuthStatus() {
+        document.getElementById('auth-status').innerHTML = token
+            ? 'Статус: <span class="badge-ok">Авторизован (JWT-токен активен)</span>'
+            : 'Статус: <span class="badge-ban">Не авторизован</span>';
+    }
+
+    async function login() {
+        const username = document.getElementById('login-name').value;
+        const password = document.getElementById('login-pass').value;
+        const res = await fetch('/api/users/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ username, password })
+        });
+        const data = await res.json();
+        if (res.ok) {
+            token = data.token;
+            localStorage.setItem('jwt', token);
+            updateAuthStatus();
+            alert('Успешный вход!');
+        } else {
+            alert('Ошибка: ' + data.message);
+        }
+    }
+
+    function logout() {
+        token = '';
+        localStorage.removeItem('jwt');
+        updateAuthStatus();
+    }
+
+    async function loadUsers() {
+        const search = document.getElementById('search-input').value;
+        const role = document.getElementById('filter-role').value;
+        const res = await fetch(`/api/users?search=${encodeURIComponent(search)}&role=${role}`, {
+            headers: { 'Authorization': 'Bearer ' + token }
+        });
+        if (!res.ok) return alert('Требуется авторизация!');
+        const users = await res.json();
+        const tbody = document.getElementById('users-table');
+        tbody.innerHTML = users.map(u => `
+            <tr>
+                <td>${u.id}</td>
+                <td>${u.name}</td>
+                <td>${u.email}</td>
+                <td>${u.role}</td>
+                <td>${u.isActive ? '<span class="badge-ok">Активен</span>' : '<span class="badge-ban">Заблокирован</span>'}</td>
+                <td>
+                    <button class="action" onclick="toggleBlock(${u.id}, ${u.isActive})">${u.isActive ? 'Блок' : 'Разблок'}</button>
+                    <button class="action danger" onclick="deleteUser(${u.id})">Удалить</button>
+                </td>
+            </tr>
+        `).join('');
+    }
+
+    async function createUser() {
+        const body = {
+            name: document.getElementById('new-name').value,
+            email: document.getElementById('new-email').value,
+            password: document.getElementById('new-pass').value,
+            role: document.getElementById('new-role').value
+        };
+        const res = await fetch('/api/users', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+            body: JSON.stringify(body)
+        });
+        const data = await res.json();
+        if (res.ok) { loadUsers(); alert('Пользователь создан'); }
+        else alert(data.message);
+    }
+
+    async function toggleBlock(id, isActive) {
+        const action = isActive ? 'block' : 'unblock';
+        await fetch(`/api/users/${id}/${action}`, {
+            method: 'PUT',
+            headers: { 'Authorization': 'Bearer ' + token }
+        });
+        loadUsers();
+    }
+
+    async function deleteUser(id) {
+        if (!confirm('Удалить пользователя?')) return;
+        await fetch(`/api/users/${id}`, {
+            method: 'DELETE',
+            headers: { 'Authorization': 'Bearer ' + token }
+        });
+        loadUsers();
+    }
+
+    async function loadAudit() {
+        const res = await fetch('/api/users/audit', {
+            headers: { 'Authorization': 'Bearer ' + token }
+        });
+        if (!res.ok) return alert('Доступно только администратору!');
+        const logs = await res.json();
+        document.getElementById('audit-table').innerHTML = logs.map(l => `
+            <tr><td>${new Date(l.timestamp).toLocaleString()}</td><td>${l.userId ?? '-'}</td><td>${l.action}</td><td>${l.details}</td></tr>
+        `).join('');
+    }
+
+    async function loadReports() {
+        const res = await fetch('/api/reports/summary', {
+            headers: { 'Authorization': 'Bearer ' + token }
+        });
+        if (!res.ok) {
+            document.getElementById('report-summary').innerText = 'Модуль отчётов (/api/reports/summary) будет подключен на шаге 8.';
+            return;
+        }
+        const rep = await res.json();
+        document.getElementById('report-summary').innerHTML = `<pre>${JSON.stringify(rep, null, 2)}</pre>`;
+    }
+    </script>
+</body>
+</html>
